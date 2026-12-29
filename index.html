@@ -1,0 +1,317 @@
+<meta name='viewport' content='width=device-width, initial-scale=1'/><!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#4B2E21">
+<title>Cremora</title>
+<meta name="claude:search" content="Cremora is a kitchen order ticket (KOT) app. Staff log in, build a priced menu, send tickets to the kitchen and track them from new to served. Cream and coffee-brown paper-ticket design.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=DM+Mono:wght@500&family=Figtree:wght@400;600;700&display=swap">
+<style>
+/* Mobile-first: header, one view, bottom tabs. Tickets hang from a kitchen rail. */
+:root{
+  --cream:#F2E6B3; --brown:#4B2E21; --paper:#FFFAE8; --muted:#6F5445;
+  --line:rgba(75,46,33,.22); --wash:rgba(75,46,33,.08);
+  --amber:#8A5000; --green:#2C6438; --red:#962C20;
+  --display:'Bricolage Grotesque',system-ui,sans-serif;
+  --body:'Figtree',system-ui,sans-serif;
+  --mono:'DM Mono',ui-monospace,Menlo,monospace;
+  color-scheme:light;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0;background:var(--cream);color:var(--brown)}
+body{font:400 16px/1.45 var(--body);-webkit-tap-highlight-color:transparent}
+h1,h2,h3{font-family:var(--display);line-height:1.1;margin:0;text-wrap:balance}
+h2{font-size:1.5rem}
+h3{font-size:1.05rem}
+button,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer;border:1.5px solid var(--brown);background:transparent;border-radius:8px;min-height:44px;padding:8px 14px;font-weight:600}
+button.primary{background:var(--brown);color:var(--cream)}
+button.quiet{border-color:transparent;text-decoration:underline;text-underline-offset:3px;padding:8px}
+button.danger{color:var(--red)}
+button:disabled{opacity:.5;cursor:not-allowed}
+:focus-visible{outline:3px solid var(--amber);outline-offset:2px}
+input,textarea{width:100%;background:var(--paper);border:1.5px solid var(--line);border-radius:8px;padding:11px 12px;font-size:16px}
+textarea{resize:vertical;min-height:64px}
+label{display:block;font-weight:600;font-size:.9rem;margin-bottom:4px}
+.muted{color:var(--muted)}
+.num{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.stack{display:grid;gap:14px;min-width:0}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.spread{justify-content:space-between}
+
+.wordmark{font-family:var(--display);font-weight:800;font-size:1.6rem;letter-spacing:-.02em}
+.gate{max-width:400px;margin:0 auto;padding:40px 20px}
+.gate .wordmark{font-size:3.4rem;text-align:center;display:block;line-height:1}
+.gate>p{text-align:center;margin:6px 0 24px}
+.card{background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:18px}
+.seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:4px;background:var(--wash);padding:4px;border-radius:10px}
+.seg button{border:0;min-height:38px}
+.seg button[aria-pressed="true"]{background:var(--brown);color:var(--cream)}
+.error{color:var(--red);font-weight:600;margin:0}
+.note-box{border:1.5px dashed var(--brown);border-radius:8px;padding:10px 12px;font-size:.9rem}
+
+header{background:var(--brown);color:var(--cream);position:sticky;top:0;z-index:5;padding:calc(env(safe-area-inset-top,0px) + 8px) max(16px,env(safe-area-inset-right,0px)) 8px max(16px,env(safe-area-inset-left,0px));display:flex;align-items:center;gap:12px}
+header .who{margin-left:auto;text-align:right;font-size:.85rem;line-height:1.25;min-width:0;overflow-wrap:anywhere}
+header button{border-color:var(--cream);min-height:36px;padding:4px 10px;font-size:.85rem}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#8FCB8A;margin-right:5px}
+.dot.off{background:#F0A58F}
+.dot.wait{background:#F2C94C}
+
+main{padding:16px max(16px,env(safe-area-inset-right,0px)) calc(150px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px));max-width:1100px;margin:0 auto}
+nav{position:fixed;left:0;right:0;bottom:0;z-index:6;background:var(--brown);display:grid;grid-template-columns:repeat(4,1fr);gap:4px;padding:6px max(8px,env(safe-area-inset-right,0px)) calc(6px + env(safe-area-inset-bottom,0px)) max(8px,env(safe-area-inset-left,0px))}
+nav button{border:0;color:var(--cream);padding:6px 2px;font-size:.88rem}
+nav button[aria-current="page"]{background:var(--cream);color:var(--brown)}
+.badge{display:inline-block;min-width:20px;padding:0 5px;margin-left:4px;border-radius:10px;background:var(--cream);color:var(--brown);font:500 .75rem/20px var(--mono)}
+nav button[aria-current="page"] .badge{background:var(--brown);color:var(--cream)}
+
+.order-grid{display:grid;gap:22px}
+.cat{margin:6px 0 8px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px}
+.tile{position:relative;text-align:left;background:var(--paper);border-color:var(--line);min-height:76px;display:flex;flex-direction:column;justify-content:space-between;gap:6px;overflow-wrap:anywhere}
+.tile.picked{border-color:var(--brown);box-shadow:inset 0 0 0 1.5px var(--brown)}
+.tile .count{position:absolute;top:-6px;right:-4px}
+.tile .count.badge{background:var(--brown);color:var(--cream)}
+.line{display:grid;grid-template-columns:1fr auto auto;gap:10px;align-items:center;padding:8px 0;border-bottom:1px dashed var(--line)}
+.line>span:first-child{overflow-wrap:anywhere;min-width:0}
+.stepper{display:flex;align-items:center;gap:6px}
+.stepper button{width:40px;min-height:40px;padding:0;font-size:1.2rem}
+.stepper .num{min-width:22px;text-align:center}
+.total{display:flex;justify-content:space-between;font-family:var(--display);font-size:1.35rem}
+.peek{position:fixed;left:max(12px,env(safe-area-inset-left,0px));right:max(12px,env(safe-area-inset-right,0px));bottom:calc(66px + env(safe-area-inset-bottom,0px));z-index:5;display:flex;justify-content:space-between;background:var(--brown);color:var(--cream);border:2px solid var(--cream)}
+
+.rail{height:8px;background:var(--brown);border-radius:4px;margin-top:14px}
+.tickets{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,270px),1fr));gap:16px;align-items:start}
+.ticket{--band:var(--brown);background:var(--paper);border-top:8px solid var(--band);padding:12px 14px 24px;min-width:0;overflow-wrap:anywhere;
+  -webkit-mask:conic-gradient(from -45deg at bottom,#0000,#000 1deg 89deg,#0000 90deg) 50% / 16px 100%;
+  mask:conic-gradient(from -45deg at bottom,#0000,#000 1deg 89deg,#0000 90deg) 50% / 16px 100%}
+.ticket.preparing{--band:var(--amber)}
+.ticket.ready{--band:var(--green)}
+.ticket.served{--band:var(--muted)}
+.ticket.cancelled{--band:var(--red)}
+.ticket .kot{font-size:1.5rem}
+.status{font-weight:700;color:var(--band)}
+.ticket ul{list-style:none;margin:10px 0;padding:10px 0;border-top:1px dashed var(--brown);border-bottom:1px dashed var(--brown)}
+.ticket li{display:grid;grid-template-columns:36px 1fr;font-weight:600;font-size:1.05rem}
+.ticket.cancelled ul{text-decoration:line-through}
+.ticket .meta{font-size:.85rem}
+.late{color:var(--red);font-weight:700}
+.ticket>.row:last-child{margin-top:12px}
+.peek.away{display:none}
+
+.menu-row{display:grid;grid-template-columns:1fr auto;gap:4px 10px;padding:12px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.menu-row .row{grid-column:1/-1}
+.menu-row button{min-height:36px;padding:4px 10px;font-size:.85rem}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.stats div{background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:10px;min-width:0}
+.stats b{display:block;font:500 1.25rem var(--mono);overflow-wrap:anywhere}
+.stats span{font-size:.8rem}
+.empty{border:1.5px dashed var(--line);border-radius:12px;padding:24px;text-align:center}
+.toast{position:fixed;left:16px;right:16px;bottom:calc(122px + env(safe-area-inset-bottom,0px));z-index:9;max-width:460px;margin:0 auto;background:var(--paper);border:2px solid var(--brown);border-radius:10px;padding:12px 14px;font-weight:600;box-shadow:0 8px 24px rgba(75,46,33,.25)}
+
+@media (min-width:820px){
+  .order-grid{grid-template-columns:minmax(0,1fr) 340px;align-items:start}
+  .cart{position:sticky;top:76px;max-height:calc(100vh - 160px);overflow:auto}
+  .menu-grid{display:grid;grid-template-columns:340px minmax(0,1fr);gap:22px;align-items:start}
+  .peek{display:none}
+  nav{left:50%;right:auto;transform:translateX(-50%);width:520px;bottom:12px;border-radius:14px}
+}
+</style>
+</head>
+<body>
+<div id="loading" class="gate"><span class="wordmark">Cremora</span><p>Opening the kitchen…</p></div>
+
+<section id="gate" class="gate" hidden>
+  <h1 class="wordmark">Cremora</h1>
+  <p class="muted">Kitchen order tickets</p>
+  <div class="card stack">
+    <div class="seg">
+      <button type="button" id="modeLogin" aria-pressed="true">Log in</button>
+      <button type="button" id="modeRegister" aria-pressed="false">Register</button>
+    </div>
+    <form id="authForm" class="stack" novalidate>
+      <div><label for="username">Username</label><input id="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="20"></div>
+      <div><label for="password">Password</label><input id="password" type="password" autocomplete="current-password"></div>
+      <div id="codeWrap" hidden><label for="code">Staff code</label><input id="code" autocapitalize="none" autocorrect="off" autocomplete="off"></div>
+      <p id="authError" class="error" role="alert" hidden></p>
+      <button class="primary" id="authButton">Log in</button>
+    </form>
+    <p id="demoNote" class="note-box" hidden><b>Demo mode.</b> Accounts and orders stay on this device only. Connect Firebase to sync all your devices.</p>
+  </div>
+</section>
+
+<div id="app" hidden>
+  <header>
+    <span class="wordmark">Cremora</span>
+    <div class="who"><b id="whoName"></b><br><span id="syncDot" class="dot"></span><span id="syncText"></span></div>
+    <button type="button" id="logout">Log out</button>
+  </header>
+  <main>
+    <section id="view-order" class="order-grid">
+      <div class="stack">
+        <h2>New order</h2>
+        <div class="seg">
+          <button type="button" data-type="dine" aria-pressed="true">Dine-in</button>
+          <button type="button" data-type="takeaway" aria-pressed="false">Takeaway</button>
+        </div>
+        <div><label for="place" id="placeLabel">Table number</label><input id="place" maxlength="30" autocomplete="off"></div>
+        <div id="picker" class="stack"></div>
+      </div>
+      <div id="cart" class="cart card stack">
+        <h3>This order</h3>
+        <div id="lines"></div>
+        <div><label for="note">Note for the kitchen</label><textarea id="note" maxlength="200" placeholder="Less sugar, no onion…"></textarea></div>
+        <div class="total"><span>Total</span><span class="num" id="total"></span></div>
+        <p id="orderError" class="error" role="alert" hidden></p>
+        <button type="button" class="primary" id="send">Send to kitchen</button>
+      </div>
+      <button type="button" id="peek" class="peek" hidden></button>
+    </section>
+
+    <section id="view-tickets" class="stack" hidden>
+      <div class="row spread"><h2>Kitchen tickets</h2><button type="button" id="sound" class="quiet"></button></div>
+      <div class="seg" id="filters">
+        <button type="button" data-filter="all" aria-pressed="true">All</button>
+        <button type="button" data-filter="new" aria-pressed="false">New</button>
+        <button type="button" data-filter="preparing" aria-pressed="false">Preparing</button>
+        <button type="button" data-filter="ready" aria-pressed="false">Ready</button>
+      </div>
+      <div class="rail"></div>
+      <div id="tickets" class="tickets"></div>
+    </section>
+
+    <section id="view-menu" class="menu-grid stack" hidden>
+      <form id="itemForm" class="card stack" novalidate>
+        <h2 id="itemTitle">Add an item</h2>
+        <div><label for="itemName">Item name</label><input id="itemName" maxlength="60" autocomplete="off"></div>
+        <div><label for="itemPrice">Price (₹)</label><input id="itemPrice" type="number" inputmode="decimal" min="0" step="0.01"></div>
+        <div><label for="itemCat">Category</label><input id="itemCat" list="cats" maxlength="30" placeholder="Beverages, Snacks…" autocomplete="off"><datalist id="cats"></datalist></div>
+        <p id="itemError" class="error" role="alert" hidden></p>
+        <button class="primary" id="itemSave">Add to menu</button>
+        <button type="button" class="quiet" id="itemCancel" hidden>Stop editing</button>
+      </form>
+      <div><h2>Menu</h2><div id="menuList"></div></div>
+    </section>
+
+    <section id="view-history" class="stack" hidden>
+      <h2>Order history</h2>
+      <div><label for="day">Date</label><input id="day" type="date"></div>
+      <div class="stats">
+        <div><b id="sServed">0</b><span>Served</span></div>
+        <div><b id="sSales">₹0</b><span>Served sales</span></div>
+        <div><b id="sCancelled">0</b><span>Cancelled</span></div>
+      </div>
+      <div id="history" class="tickets"></div>
+    </section>
+  </main>
+  <nav>
+    <button type="button" data-view="order" aria-current="page">Order</button>
+    <button type="button" data-view="tickets">Tickets<span class="badge" id="activeCount" hidden></span></button>
+    <button type="button" data-view="menu">Menu</button>
+    <button type="button" data-view="history">History</button>
+  </nav>
+</div>
+<div id="toast" class="toast" role="status" hidden></div>
+
+<script>
+/* To sync all devices, replace null with your Firebase web config (see SETUP.md). */
+const FIREBASE_CONFIG ={
+  apiKey: "AIzaSyA7POMAODbQS7x4UWHtSYi_3XKtufol4Ds",
+  authDomain: "cremora-e1442.firebaseapp.com",
+  projectId: "cremora-e1442",
+  storageBucket: "cremora-e1442.firebasestorage.app",
+  messagingSenderId: "183251478818",
+  appId: "1:183251478818:web:28278b7f60bbc3cff35d7b"
+} ;
+
+const CURRENCY = '₹';
+const STAFF_DOMAIN = '@cremora.example.com';
+const ACTIVE = ['new', 'preparing', 'ready'];
+const LABEL = { new:'New', preparing:'Preparing', ready:'Ready', served:'Served', cancelled:'Cancelled' };
+const NEXT = { new:['preparing','Start preparing'], preparing:['ready','Mark ready'], ready:['served','Mark served'] };
+const BACK = { preparing:['new','Back to new'], ready:['preparing','Back to preparing'], served:['ready','Reopen'], cancelled:['new','Restore'] };
+
+const $ = id => document.getElementById(id);
+const pad = n => String(n).padStart(2, '0');
+const dayKey = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+const money = n => CURRENCY + Number(n).toLocaleString('en-IN', Number.isInteger(Number(n)) ? {} : { minimumFractionDigits:2, maximumFractionDigits:2 });
+const sumItems = items => items.reduce((s, i) => s + Math.round(i.price * 100) * i.qty, 0) / 100;
+const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const fail = message => Object.assign(new Error(message), { friendly: true });
+
+/* ---------- demo store: this device only ---------- */
+function demoStore() {
+  const KEY = 'cremora-demo-v1', SESSION = 'cremora-demo-user';
+  let mem = { members:{}, menu:{}, orders:{}, counters:{} };
+  const subs = new Set();
+  const read = () => { try { const raw = localStorage.getItem(KEY); if (raw) mem = JSON.parse(raw); } catch {} return mem; };
+  const emit = () => subs.forEach(f => f());
+  const write = change => { const d = read(); const out = change(d); try { localStorage.setItem(KEY, JSON.stringify(d)); } catch {} emit(); return out; };
+  addEventListener('storage', e => { if (e.key === KEY) emit(); });
+  const watch = (pick, cb) => { const f = () => cb(Object.values(pick(read())), { fromCache:false, hasPendingWrites:false }); subs.add(f); f(); return () => subs.delete(f); };
+  const list = (obj, test) => Object.fromEntries(Object.entries(obj).filter(([, v]) => test(v)));
+  async function hash(password, salt) {
+    if (window.crypto && crypto.subtle) {
+      const enc = new TextEncoder();
+      const key = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveBits']);
+      const bits = await crypto.subtle.deriveBits({ name:'PBKDF2', salt:enc.encode(salt), iterations:100000, hash:'SHA-256' }, key, 256);
+      return [...new Uint8Array(bits)].map(b => b.toString(16).padStart(2, '0')).join('');
+    }
+    let x = 0; for (const c of salt + password) x = (Math.imul(x, 31) + c.charCodeAt(0)) | 0; return 'w' + x;
+  }
+  let onUser;
+  const enter = name => { try { sessionStorage.setItem(SESSION, name); } catch {} onUser({ uid:name, username:name }); };
+  return {
+    demo: true,
+    init(cb) { onUser = cb; let n = null; try { n = sessionStorage.getItem(SESSION); } catch {} cb(n && Object.hasOwn(read().members, n) ? { uid:n, username:n } : null); },
+    async register(name, password) {
+      if (Object.hasOwn(read().members, name)) throw fail('That username is taken. Pick another one.');
+      const salt = newId(), h = await hash(password, salt);
+      write(d => { d.members[name] = { salt, hash:h }; });
+      enter(name);
+    },
+    async login(name, password) {
+      const m = Object.hasOwn(read().members, name) ? read().members[name] : null;
+      if (!m || await hash(password, m.salt) !== m.hash) throw fail('Wrong username or password.');
+      enter(name);
+    },
+    async logout() { try { sessionStorage.removeItem(SESSION); } catch {} onUser(null); },
+    watchMenu: cb => watch(d => d.menu, cb),
+    watchActive: cb => watch(d => list(d.orders, o => ACTIVE.includes(o.status)), cb),
+    watchDay: (day, cb) => watch(d => list(d.orders, o => o.day === day), cb),
+    async saveItem(item) { write(d => { const id = item.id || newId(); d.menu[id] = { ...d.menu[id], ...item, id }; }); },
+    async removeItem(id) { write(d => { delete d.menu[id]; }); },
+    async createOrder(order) { return write(d => { const n = (d.counters[order.day] || 0) + 1; d.counters[order.day] = n; d.orders[order.id] = { ...order, n }; return n; }); },
+    async updateOrder(id, patch) { write(d => { if (d.orders[id]) Object.assign(d.orders[id], patch); }); }
+  };
+}
+
+/* ---------- cloud store: Firebase Auth + Firestore ---------- */
+const loadScript = src => new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = no; document.head.append(s); });
+
+async function cloudStore(config) {
+  if (!window.firebase) for (const part of ['app', 'auth', 'firestore'])
+    await loadScript(`https://www.gstatic.com/firebasejs/10.12.2/firebase-${part}-compat.js`);
+  firebase.initializeApp(config);
+  const auth = firebase.auth(), db = firebase.firestore();
+  const member = uid => db.collection('members').doc(uid);
+  let onUser, busy = false;
+
+  const explain = e => {
+    if (e.friendly) return e;
+    const c = e.code || '';
+    if (/invalid-credential|wrong-password|user-not-found|invalid-login/.test(c)) return fail('Wrong username or password.');
+    if (/weak-password/.test(c)) return fail('Use a password with at least 6 characters.');
+    if (/network|unavailable/.test(c)) return fail('No internet connection. Try again.');
+    if (/too-many-requests/.test(c)) return fail('Too many tries. Wait a minute, then try again.');
+    if (/operation-not-allowed|configuration-not-found/.test(c)) return fail('Email/Password sign-in is not switched on in Firebase yet.');
+    if (/permission-denied/.test(c)) return fail('The database refused this. Check that the security rules are published.');
+    return fail('Something went wrong (' + (c || e.message) + ').');
+  };
+  const exclusive = async job => { busy = true; try { await job(); } catch (e) { throw explain(e); } finally { busy = false; } };
+  const join = (user, name, code) => member(user.uid).set({ username:name, code, createdAt:Date.now() });
+  const listen = (query, cb, onError) => query.onSnapshot({ includeMetadataChanges:true },
+    s => cb(s.docs.map(d => ({ ...d.data(), id:d.id })), s.metadata), onError);
+
+  return 
