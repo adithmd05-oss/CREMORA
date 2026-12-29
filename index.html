@@ -121,6 +121,13 @@ nav button[aria-current="page"] .badge{background:var(--brown);color:var(--cream
 </head>
 <body>
 <div id="loading" class="gate"><span class="wordmark">Cremora</span><p>Opening the kitchen…</p></div>
+<script>
+/* If the app code below is cut off or has a typo, say so instead of waiting forever. */
+addEventListener('DOMContentLoaded', () => {
+  if (!window.cremoraStarted) document.querySelector('#loading p').textContent =
+    'Cremora could not start: this file is incomplete or has a typo. Upload index.html again as a file, without copy and paste.';
+});
+</script>
 
 <section id="gate" class="gate" hidden>
   <h1 class="wordmark">Cremora</h1>
@@ -315,4 +322,379 @@ async function cloudStore(config) {
         if (busy) return;
         if (!user) return cb(null);
         try { if (!(await member(user.uid).get()).exists) return auth.signOut(); } catch {}
-        if (!busy && auth.currentUser === user) cb({ uid:user.uid, username:user.email.sp
+        if (!busy && auth.currentUser === user) cb({ uid:user.uid, username:user.email.split('@')[0] });
+      });
+    },
+    register: (name, password, code) => exclusive(async () => {
+      let user, created = false;
+      try { user = (await auth.createUserWithEmailAndPassword(name + STAFF_DOMAIN, password)).user; created = true; }
+      catch (e) {
+        if (e.code !== 'auth/email-already-in-use') throw e;
+        try { user = (await auth.signInWithEmailAndPassword(name + STAFF_DOMAIN, password)).user; }
+        catch { throw fail('That username is taken. Pick another one.'); }
+        if ((await member(user.uid).get()).exists) { await auth.signOut(); throw fail('You already have this account. Use Log in.'); }
+      }
+      try { await join(user, name, code); }
+      catch (e) {
+        if (created) await user.delete(); else await auth.signOut();
+        throw e.code === 'permission-denied'
+          ? Object.assign(fail(code ? 'That staff code is not right.' : 'Enter the staff code to register. If there is none, publish the database rules (SETUP.md).'), { needCode:true })
+          : e;
+      }
+      onUser({ uid:user.uid, username:name });
+    }),
+    login: (name, password) => exclusive(async () => {
+      const { user } = await auth.signInWithEmailAndPassword(name + STAFF_DOMAIN, password);
+      if (!(await member(user.uid).get()).exists) {
+        try { await join(user, name, ''); }
+        catch { await auth.signOut(); throw fail('This account has not joined yet. Use Register with the staff code.'); }
+      }
+      onUser({ uid:user.uid, username:name });
+    }),
+    logout: () => auth.signOut(),
+    watchMenu: (cb, err) => listen(db.collection('menu'), cb, err),
+    watchActive: (cb, err) => listen(db.collection('orders').where('status', 'in', ACTIVE), cb, err),
+    watchDay: (day, cb, err) => listen(db.collection('orders').where('day', '==', day), cb, err),
+    saveItem({ id, ...data }) { const col = db.collection('menu'); return (id ? col.doc(id) : col.doc()).set(data, { merge:true }); },
+    removeItem: id => db.collection('menu').doc(id).delete(),
+    createOrder({ id, ...order }) {
+      const counter = db.collection('counters').doc(order.day), ref = db.collection('orders').doc(id);
+      return db.runTransaction(async tx => {
+        const c = await tx.get(counter), n = (c.exists ? c.data().n : 0) + 1;
+        tx.set(counter, { n });
+        tx.set(ref, { ...order, n });
+        return n;
+      });
+    },
+    updateOrder: (id, patch) => db.collection('orders').doc(id).update(patch)
+  };
+}
+
+/* ---------- app ---------- */
+let store, stops = [], stopDay = null, toastTimer, armedTimer, audio;
+const fresh = () => ({ menu:[], active:[], history:[], cart:new Map(), type:'dine', filter:'all', view:'order',
+  editing:null, armed:null, known:new Set(), primed:false, today:dayKey(), day:dayKey(), sending:false, mine:new Set() });
+let S = { user:null, sound:true, ...fresh() };
+
+function el(tag, props = {}, ...kids) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === 'class') node.className = v;
+    else if (k === 'onclick') node.addEventListener('click', v);
+    else if (k.startsWith('data-') || k.startsWith('aria-')) node.setAttribute(k, v);
+    else node[k] = v;
+  }
+  node.append(...kids.flat().filter(k => k !== null && k !== undefined && k !== false));
+  return node;
+}
+/* replace a list while keeping keyboard focus on the same control */
+function paint(box, nodes) {
+  const key = box.contains(document.activeElement) ? document.activeElement.getAttribute('data-key') : null;
+  box.replaceChildren(...nodes);
+  if (key) box.querySelector(`[data-key="${CSS.escape(key)}"]`)?.focus({ preventScroll:true });
+}
+function toast(message) {
+  $('toast').textContent = message; $('toast').hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').hidden = true, 3800);
+}
+const showError = (id, message) => { $(id).textContent = message || ''; $(id).hidden = !message; };
+const dataError = e => toast(e && e.code === 'permission-denied' ? 'The database refused this. Publish the security rules from SETUP.md.' : 'Could not sync. Check the internet connection and reload.');
+
+function setSync(meta) {
+  const off = !store.demo && (!navigator.onLine || meta?.fromCache);
+  const saving = !off && meta?.hasPendingWrites;
+  $('syncDot').className = 'dot' + (off ? ' off' : saving ? ' wait' : '');
+  $('syncText').textContent = store.demo ? 'Demo, this device' : off ? 'Offline' : saving ? 'Saving…' : 'Synced';
+}
+
+function chime() {
+  if (!S.sound || !audio) return;
+  const osc = audio.createOscillator(), gain = audio.createGain(), t = audio.currentTime;
+  osc.frequency.value = 880; gain.gain.setValueAtTime(.25, t); gain.gain.exponentialRampToValueAtTime(.001, t + .7);
+  osc.connect(gain).connect(audio.destination); osc.start(); osc.stop(t + .7);
+}
+addEventListener('pointerdown', () => { try { audio ||= new AudioContext(); audio.resume(); } catch {} });
+
+function setUser(user) {
+  $('loading').hidden = true;
+  if (user && S.user && user.uid === S.user.uid) return;
+  stops.forEach(f => f()); stops = []; stopDay?.(); stopDay = null;
+  S = { user, sound:S.sound, ...fresh() };
+  $('gate').hidden = !!user; $('app').hidden = !user;
+  $('password').value = ''; $('place').value = ''; $('note').value = ''; resetItemForm();
+  if (!user) return;
+  $('whoName').textContent = user.username; $('day').value = S.day;
+  setType('dine'); setFilter('all'); setView('order'); setSync();
+  renderAll();
+  stops.push(store.watchMenu(items => {
+    S.menu = items.sort((a, b) => (a.category || '').localeCompare(b.category || '') || a.name.localeCompare(b.name));
+    reconcileCart(); renderPicker(); renderCart(); renderMenu();
+  }, dataError));
+  stops.push(store.watchActive((items, meta) => {
+    const arrived = items.filter(o => !S.known.has(o.id) && o.status === 'new' && !S.mine.has(o.id));
+    if (S.primed && arrived.length) { chime(); toast(`New ticket #${arrived[0].n} from ${arrived[0].createdBy}`); }
+    items.forEach(o => S.known.add(o.id));
+    if (!meta.fromCache) S.primed = true;
+    S.active = items.sort((a, b) => a.createdAt - b.createdAt);
+    setSync(meta); renderTickets();
+  }, dataError));
+  watchDay(S.day);
+}
+
+function watchDay(day) {
+  stopDay?.(); S.day = day; S.history = []; renderHistory();
+  stopDay = store.watchDay(day, items => { S.history = items.sort((a, b) => b.createdAt - a.createdAt); renderHistory(); }, dataError);
+}
+
+function setView(view) {
+  S.view = view;
+  for (const v of ['order', 'tickets', 'menu', 'history']) $('view-' + v).hidden = v !== view;
+  document.querySelectorAll('nav button').forEach(b => b.dataset.view === view ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
+  scrollTo(0, 0);
+}
+function setType(type) {
+  S.type = type;
+  document.querySelectorAll('[data-type]').forEach(b => b.setAttribute('aria-pressed', b.dataset.type === type));
+  $('placeLabel').textContent = type === 'dine' ? 'Table number' : 'Customer name (optional)';
+  showError('orderError');
+}
+function setFilter(filter) {
+  S.filter = filter;
+  document.querySelectorAll('[data-filter]').forEach(b => b.setAttribute('aria-pressed', b.dataset.filter === filter));
+}
+
+const itemById = id => S.menu.find(m => m.id === id);
+function reconcileCart() {
+  for (const id of [...S.cart.keys()]) {
+    const m = itemById(id);
+    if (!m || m.available === false) { S.cart.delete(id); toast('An item is no longer available and was removed from this order.'); }
+  }
+}
+function bump(id, by) {
+  const qty = Math.min(99, (S.cart.get(id) || 0) + by);
+  if (qty > 0) S.cart.set(id, qty); else S.cart.delete(id);
+  showError('orderError'); renderPicker(); renderCart();
+}
+
+function renderPicker() {
+  if (!S.menu.length) {
+    return paint($('picker'), [el('div', { class:'empty stack' },
+      el('p', {}, 'Your menu is empty. Add items and their prices first.'),
+      el('button', { type:'button', class:'primary', onclick:() => setView('menu') }, 'Add menu items'),
+      store.demo && el('button', { type:'button', onclick:loadSample }, 'Load a sample menu'))]);
+  }
+  const groups = new Map();
+  S.menu.forEach(m => { const c = m.category || 'General'; if (!groups.has(c)) groups.set(c, []); groups.get(c).push(m); });
+  paint($('picker'), [...groups].map(([name, items]) => el('div', {},
+    el('h3', { class:'cat' }, name),
+    el('div', { class:'tiles' }, items.map(m => {
+      const qty = S.cart.get(m.id), out = m.available === false;
+      return el('button', { type:'button', class:'tile' + (qty ? ' picked' : ''), disabled:out, 'data-key':'add-' + m.id, onclick:() => bump(m.id, 1) },
+        el('span', {}, m.name),
+        el('span', { class:'num muted' }, out ? 'Sold out' : money(m.price)),
+        qty && el('span', { class:'count badge' }, String(qty)));
+    })))));
+}
+
+function cartItems() {
+  return [...S.cart].map(([id, qty]) => { const { name, price } = itemById(id); return { id, qty, name, price }; });
+}
+function renderCart() {
+  const items = cartItems(), total = sumItems(items), count = items.reduce((s, i) => s + i.qty, 0);
+  paint($('lines'), items.length ? items.map(i => el('div', { class:'line' },
+    el('span', {}, i.name),
+    el('span', { class:'stepper' },
+      el('button', { type:'button', 'aria-label':'One less ' + i.name, 'data-key':'less-' + i.id, onclick:() => bump(i.id, -1) }, '−'),
+      el('span', { class:'num' }, String(i.qty)),
+      el('button', { type:'button', 'aria-label':'One more ' + i.name, 'data-key':'more-' + i.id, onclick:() => bump(i.id, 1) }, '+')),
+    el('span', { class:'num' }, money(sumItems([i])))))
+    : [el('p', { class:'muted' }, 'Tap menu items to add them.')]);
+  $('total').textContent = money(total);
+  $('send').disabled = S.sending || !items.length;
+  $('send').textContent = S.sending ? 'Sending…' : 'Send to kitchen';
+  $('peek').hidden = !count;
+  $('peek').replaceChildren(el('span', {}, `${count} item${count === 1 ? '' : 's'} · ${money(total)}`), el('span', {}, 'Review and send ↓'));
+}
+
+async function sendOrder() {
+  if (S.sending || !S.cart.size) return;
+  const place = $('place').value.trim();
+  if (S.type === 'dine' && !place) { showError('orderError', 'Enter the table number first.'); $('place').focus(); return; }
+  if (!store.demo && !navigator.onLine) { showError('orderError', 'No internet, so the ticket was not sent. Your items are still here.'); return; }
+  const items = cartItems().map(({ name, price, qty }) => ({ name, price, qty }));
+  const now = Date.now(), session = S;
+  S.sending = true; showError('orderError'); renderCart();
+  try {
+    const id = newId();
+    S.mine.add(id);
+    const n = await store.createOrder({ id, type:S.type, place, note:$('note').value.trim(), items, total:sumItems(items), status:'new',
+      day:dayKey(), createdAt:now, createdBy:S.user.username, createdByUid:S.user.uid, updatedAt:now, updatedBy:S.user.username });
+    if (S !== session) return;
+    S.cart.clear(); $('note').value = ''; $('place').value = ''; renderPicker();
+    toast(`Ticket #${n} sent to the kitchen.`);
+  } catch {
+    showError('orderError', 'The ticket was not sent. Check the connection and try again. Your items are still here.');
+  } finally {
+    if (S === session) { S.sending = false; renderCart(); }
+  }
+}
+
+function move(order, status) {
+  S.armed = null;
+  store.updateOrder(order.id, { status, updatedAt:Date.now(), updatedBy:S.user.username }).catch(dataError);
+  renderTickets(); renderHistory();
+}
+function arm(key) {
+  S.armed = key; clearTimeout(armedTimer);
+  armedTimer = setTimeout(() => { S.armed = null; renderTickets(); renderMenu(); renderHistory(); }, 4000);
+}
+function ago(t) {
+  const m = Math.max(0, Math.floor((Date.now() - t) / 60000));
+  return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.floor(m / 60)} h ${m % 60} min ago`;
+}
+function ticket(o, where) {
+  const live = ACTIVE.includes(o.status), next = NEXT[o.status], back = BACK[o.status], cancelKey = `cancel-${where}-${o.id}`;
+  const time = new Date(o.createdAt).toLocaleTimeString('en-IN', { hour:'numeric', minute:'2-digit' });
+  return el('article', { class:'ticket ' + o.status },
+    el('div', { class:'row spread' }, el('span', { class:'kot num' }, '#' + String(o.n).padStart(3, '0')), el('span', { class:'status' }, LABEL[o.status])),
+    el('h3', {}, o.type === 'dine' ? `Table ${o.place}` : `Takeaway${o.place ? ' · ' + o.place : ''}`),
+    el('div', { class:'meta' + (live && Date.now() - o.createdAt > 15 * 60000 ? ' late' : ' muted') },
+      o.day === S.today ? `${time} · ${ago(o.createdAt)}` : `${o.day} · ${time}`),
+    el('ul', {}, o.items.map(i => el('li', {}, el('span', { class:'num' }, i.qty + '×'), el('span', {}, i.name)))),
+    o.note && el('p', {}, el('b', {}, 'Note: '), o.note),
+    el('div', { class:'row spread' }, el('b', { class:'num' }, money(o.total)), el('span', { class:'meta' }, 'Taken by ', el('b', {}, o.createdBy))),
+    o.status !== 'new' && el('div', { class:'meta muted' }, `${LABEL[o.status]} by ${o.updatedBy}`),
+    el('div', { class:'row' },
+      next && el('button', { type:'button', class:'primary', 'data-key':`next-${where}-${o.id}`, onclick:() => move(o, next[0]) }, next[1]),
+      back && el('button', { type:'button', class:'quiet', 'data-key':`back-${where}-${o.id}`, onclick:() => move(o, back[0]) }, back[1]),
+      live && el('button', { type:'button', class:'quiet danger', 'data-key':cancelKey, onclick:() => {
+        if (S.armed === cancelKey) return move(o, 'cancelled');
+        arm(cancelKey); renderTickets(); renderHistory();
+      } }, S.armed === cancelKey ? 'Tap again to cancel' : 'Cancel')));
+}
+
+function renderTickets() {
+  const shown = S.active.filter(o => S.filter === 'all' || o.status === S.filter);
+  paint($('tickets'), shown.length ? shown.map(o => ticket(o, 'live'))
+    : [el('div', { class:'empty' }, S.filter === 'all' ? 'No open tickets. New orders from any device appear here.' : `No ${LABEL[S.filter].toLowerCase()} tickets.`)]);
+  $('activeCount').textContent = S.active.length; $('activeCount').hidden = !S.active.length;
+  $('sound').textContent = S.sound ? 'Chime is on' : 'Chime is off';
+}
+function renderHistory() {
+  const served = S.history.filter(o => o.status === 'served');
+  $('sServed').textContent = served.length;
+  $('sSales').textContent = money(served.reduce((s, o) => s + Math.round(o.total * 100), 0) / 100);
+  $('sCancelled').textContent = S.history.filter(o => o.status === 'cancelled').length;
+  paint($('history'), S.history.length ? S.history.map(o => ticket(o, 'past')) : [el('div', { class:'empty' }, 'No tickets on this date.')]);
+}
+
+function renderMenu() {
+  $('cats').replaceChildren(...[...new Set(['Beverages', 'Snacks', 'Meals', 'Desserts', ...S.menu.map(m => m.category).filter(Boolean)])].map(c => el('option', { value:c })));
+  paint($('menuList'), S.menu.length ? S.menu.map(m => {
+    const key = 'del-' + m.id, out = m.available === false;
+    return el('div', { class:'menu-row' },
+      el('b', {}, m.name), el('span', { class:'num' }, money(m.price)),
+      el('span', { class:'muted' }, (m.category || 'General') + (out ? ' · Sold out' : '')),
+      el('div', { class:'row' },
+        el('button', { type:'button', 'data-key':'edit-' + m.id, onclick:() => editItem(m) }, 'Edit'),
+        el('button', { type:'button', 'data-key':'out-' + m.id, onclick:() => store.saveItem({ id:m.id, name:m.name, price:m.price, category:m.category || '', available:out }).catch(dataError) }, out ? 'Back in stock' : 'Mark sold out'),
+        el('button', { type:'button', class:'quiet danger', 'data-key':key, onclick:() => {
+          if (S.armed !== key) { arm(key); return renderMenu(); }
+          S.armed = null; if (S.editing === m.id) resetItemForm();
+          store.removeItem(m.id).catch(dataError);
+        } }, S.armed === key ? 'Tap again to delete' : 'Delete')));
+  }) : [el('p', { class:'muted' }, 'No items yet. Add your first one with its price.')]);
+}
+
+function resetItemForm() {
+  S.editing = null; $('itemForm').reset(); showError('itemError');
+  $('itemTitle').textContent = 'Add an item'; $('itemSave').textContent = 'Add to menu'; $('itemCancel').hidden = true;
+}
+function editItem(m) {
+  S.editing = m.id; showError('itemError');
+  $('itemName').value = m.name; $('itemPrice').value = m.price; $('itemCat').value = m.category || '';
+  $('itemTitle').textContent = 'Edit item'; $('itemSave').textContent = 'Save changes'; $('itemCancel').hidden = false;
+  $('itemForm').scrollIntoView({ block:'center' }); $('itemName').focus({ preventScroll:true });
+}
+function saveItem(e) {
+  e.preventDefault();
+  const name = $('itemName').value.trim(), raw = $('itemPrice').value, price = Math.round(Number(raw) * 100) / 100;
+  if (!name) return showError('itemError', 'Enter the item name.');
+  if (raw === '' || !Number.isFinite(price) || price < 0 || price > 100000) return showError('itemError', 'Enter a price from 0 to 1,00,000.');
+  const old = S.editing && itemById(S.editing);
+  const item = { name, price, category:$('itemCat').value.trim(), available: old ? old.available !== false : true };
+  if (S.editing) item.id = S.editing;
+  store.saveItem(item).catch(dataError);
+  toast(S.editing ? `Saved ${name}.` : `Added ${name}.`);
+  resetItemForm();
+}
+function loadSample() {
+  [['Filter coffee', 40, 'Beverages'], ['Masala chai', 25, 'Beverages'], ['Cold coffee', 90, 'Beverages'], ['Veg sandwich', 80, 'Snacks'], ['Samosa (2 pcs)', 40, 'Snacks']]
+    .forEach(([name, price, category]) => store.saveItem({ name, price, category, available:true }));
+}
+
+/* ---------- wiring ---------- */
+let registering = false, needCode = false;
+function authMode(register) {
+  registering = register;
+  $('modeLogin').setAttribute('aria-pressed', !register); $('modeRegister').setAttribute('aria-pressed', register);
+  $('codeWrap').hidden = !register || !needCode;
+  $('password').autocomplete = register ? 'new-password' : 'current-password';
+  $('authButton').textContent = register ? 'Create account' : 'Log in';
+  showError('authError');
+}
+$('modeLogin').onclick = () => authMode(false);
+$('modeRegister').onclick = () => authMode(true);
+$('authForm').onsubmit = async e => {
+  e.preventDefault();
+  const name = $('username').value.trim().toLowerCase(), password = $('password').value;
+  if (!/^[a-z0-9_-]{3,20}$/.test(name)) return showError('authError', 'Username: 3 to 20 letters, numbers, - or _ (no spaces).');
+  if (password.length < 6) return showError('authError', 'Password needs at least 6 characters.');
+  showError('authError'); $('authButton').disabled = true;
+  try { await (registering ? store.register(name, password, $('code').value.trim()) : store.login(name, password)); }
+  catch (err) {
+    if (err.needCode) { needCode = true; $('codeWrap').hidden = false; }
+    showError('authError', err.friendly ? err.message : 'Something went wrong. Try again.');
+  }
+  finally { $('authButton').disabled = false; }
+};
+$('logout').onclick = () => store.logout();
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => setView(b.dataset.view));
+document.querySelectorAll('[data-type]').forEach(b => b.onclick = () => setType(b.dataset.type));
+document.querySelectorAll('[data-filter]').forEach(b => b.onclick = () => { setFilter(b.dataset.filter); renderTickets(); });
+$('place').oninput = () => showError('orderError');
+$('send').onclick = sendOrder;
+$('peek').onclick = () => $('cart').scrollIntoView({ behavior:'smooth', block:'start' });
+/* the floating summary steps aside once the real Send button is on screen */
+new IntersectionObserver(([e]) => $('peek').classList.toggle('away', e.isIntersecting), { rootMargin:'0px 0px -120px 0px' }).observe($('send'));
+$('sound').onclick = () => { S.sound = !S.sound; renderTickets(); if (S.sound) chime(); };
+$('itemForm').onsubmit = saveItem;
+$('itemCancel').onclick = resetItemForm;
+$('day').onchange = e => e.target.value && watchDay(e.target.value);
+addEventListener('online', () => S.user && setSync());
+addEventListener('offline', () => S.user && setSync({ fromCache:true }));
+function renderAll() { renderPicker(); renderCart(); renderTickets(); renderMenu(); renderHistory(); }
+
+/* refresh ticket ages and roll over at midnight */
+setInterval(() => {
+  if (!S.user) return;
+  const today = dayKey();
+  if (today !== S.today) {
+    const followToday = S.day === S.today;
+    S.today = today;
+    if (followToday) { $('day').value = today; watchDay(today); }
+  }
+  renderTickets(); renderHistory();
+}, 30000);
+
+(async () => {
+  try { store = FIREBASE_CONFIG ? await cloudStore(FIREBASE_CONFIG) : demoStore(); }
+  catch { $('loading').querySelector('p').textContent = 'Could not reach the sync service. Check the internet connection and reload.'; return; }
+  $('demoNote').hidden = !store.demo;
+  store.init(setUser);
+})();
+window.cremoraStarted = true;
+</script>
+</body>
+</html>
